@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Autonomous Delivery Bot Dashboard</title>
+  <style>
+    body { height: 100vh; display: flex; background: #111827; color: #f9fafb; font-family: Arial; }
+    .sidebar { width: 220px; background: #020617; border-right: 1px solid #1f2937; padding: 20px 10px; display:flex; flex-direction:column; gap:10px;}
+    .sidebar h2 { text-align:center; margin-bottom:12px; }
+    .nav-btn { background:#111827; border:none; padding:10px; border-radius:8px; color:#e5e7eb; text-align:left; cursor:pointer;}
+    .nav-btn:hover { background:#1f2937;}
+    .nav-btn.active { background:#2563eb; color:#fff;}
+
+    .main { flex:1; padding:20px; display:flex; flex-direction:column; gap:16px;}
+    .content-box { flex:1; padding:10px; background:#020617; border:1px solid #1f2937; border-radius:12px; position:relative; display:flex;}
+    
+    /* Map Canvas Area */
+    #mapCanvas { flex:1; background:#0f172a; border-radius:10px; cursor:crosshair;}
+    
+    /* Tools Panel */
+    .tool-panel { width:200px; margin-left:10px; display:flex; flex-direction:column; gap:10px;}
+    .tool-btn { padding:10px; border-radius:7px; border:none; cursor:pointer; color:#fff; background:#334155;}
+    .tool-btn:hover { background:#475569;}
+    .tool-btn.active-tool {background: #2563eb !important;}
+    .active-tool {background:#2563eb !important;}
+  </style>
+</head>
+<body>
+
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <h2>Menu</h2>
+    <button class="nav-btn active" data-section="create-map">Create Map</button>
+    <button class="nav-btn" data-section="view-map">View Map</button>
+    <button class="nav-btn" data-section="add-delivery">Add Delivery</button>
+    <button class="nav-btn" data-section="bot-status">Bot Status</button>
+  </div>
+
+  <!-- Main content -->
+  <div class="main">
+    <h2 id="pageTitle">Create Map</h2>
+    <div class="content-box">
+      
+      <!-- Canvas for drawing graph -->
+      <canvas id="mapCanvas"></canvas>
+
+      <!-- Tool Panel -->
+      <div class="tool-panel">
+        <button class="tool-btn" onclick="setMode('addNode')">➕ Add Node</button>
+        <button class="tool-btn" onclick="setMode('renameNode')">✏ Rename Node</button>
+        <button class="tool-btn" onclick="setMode('deleteNode')">🗑 Delete Node</button>
+        <button class="tool-btn" onclick="setMode('addEdge')">🔗 Add Connection</button>
+        <button class="tool-btn" onclick="saveMap()">💾 Save Map</button>
+      </div>
+
+    </div>
+  </div>
+
+<script>
+const canvas = document.getElementById("mapCanvas");
+const ctx = canvas.getContext("2d");
+canvas.width = canvas.offsetWidth;
+canvas.height = canvas.offsetHeight;
+
+// UI Elements
+const toolPanel = document.querySelector(".tool-panel");
+const pageTitle = document.getElementById("pageTitle");
+const navButtons = document.querySelectorAll(".nav-btn");
+
+// Data Storage
+let nodes = [];
+let edges = [];
+let currentMode = "addNode";
+let selectedNode = null;
+let currentMapName = null;
+
+// Webcam stream holder
+let currentStream = null;
+
+// Status box
+const statusBox = document.createElement("div");
+statusBox.style.color = "#facc15";
+statusBox.style.fontSize = "14px";
+statusBox.style.marginTop = "8px";
+toolPanel.appendChild(statusBox);
+function updateStatus(msg) { statusBox.textContent = msg ?? ""; }
+
+// ---------------- TOOL SELECTION ----------------
+function setMode(m) {
+    currentMode = m;
+    selectedNode = null;
+    document.querySelectorAll(".tool-btn").forEach(btn => btn.classList.remove("active-tool"));
+    if (event && event.target && event.target.classList.contains("tool-btn")) event.target.classList.add("active-tool");
+    updateStatus(`${m.replace(/([A-Z])/g,' $1')} mode active`);
+}
+
+// ---------------- DRAW MAP ----------------
+function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    edges.forEach(e => {
+        ctx.beginPath();
+        ctx.moveTo(e.a.x, e.a.y);
+        ctx.lineTo(e.b.x, e.b.y);
+        ctx.strokeStyle = "#4ADE80";
+        ctx.stroke();
+
+        const midX = (e.a.x + e.b.x) / 2;
+        const midY = (e.a.y + e.b.y) / 2;
+        ctx.fillStyle = "#fff";
+        ctx.fillText(e.dist, midX, midY);
+    });
+
+    nodes.forEach(n => {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 20, 0, Math.PI * 2);
+        ctx.fillStyle = "#2563EB";
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.fillText(n.name, n.x - 5, n.y + 5);
+    });
+}
+
+// ---------------- CANVAS CLICK ----------------
+canvas.addEventListener("click", (e) => {
+    if (canvas.style.display === "none") return;
+
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let clickedNode = nodes.find(n => Math.hypot(n.x - x, n.y - y) < 20);
+
+    if (currentMode === "addNode") {
+        const name = prompt("Node Name:");
+        if (name) nodes.push({ x, y, name });
+    }
+    else if (currentMode === "renameNode" && clickedNode) {
+        const name = prompt("Rename Node:", clickedNode.name);
+        if (name) clickedNode.name = name;
+    }
+    else if (currentMode === "deleteNode" && clickedNode) {
+        nodes = nodes.filter(n => n !== clickedNode);
+        edges = edges.filter(e => e.a !== clickedNode && e.b !== clickedNode);
+    }
+    else if (currentMode === "addEdge" && clickedNode) {
+        if (!selectedNode) { selectedNode = clickedNode; updateStatus("Select second node…"); }
+        else {
+            if (clickedNode !== selectedNode) {
+                const d = prompt("Distance:");
+                if (d) edges.push({ a: selectedNode, b: clickedNode, dist: d });
+            }
+            selectedNode = null;
+            updateStatus("Connection added");
+        }
+    }
+    draw();
+});
+
+// ---------------- SAVE MAP ----------------
+function saveMap() {
+    let stored = JSON.parse(localStorage.getItem("maps")) || [];
+
+    if (currentMapName) {
+        const i = stored.findIndex(m => m.name === currentMapName);
+        stored[i] = {
+            name: currentMapName,
+            nodes: nodes.map(n => ({ name: n.name, x: n.x, y: n.y })),
+            edges: edges.map(e => ({ a: e.a.name, b: e.b.name, dist: e.dist }))
+        };
+        localStorage.setItem("maps", JSON.stringify(stored));
+        updateStatus(`Map '${currentMapName}' updated!`);
+        return;
+    }
+
+    let name = prompt("Map Name:");
+    if (!name) return;
+
+    const i = stored.findIndex(m => m.name === name);
+    if (i >= 0 && !confirm("Name exists! Replace?")) return;
+
+    currentMapName = name;
+    stored[i >= 0 ? i : stored.length] = {
+        name,
+        nodes: nodes.map(n => ({ name: n.name, x: n.x, y: n.y })),
+        edges: edges.map(e => ({ a: e.a.name, b: e.b.name, dist: e.dist }))
+    };
+
+    localStorage.setItem("maps", JSON.stringify(stored));
+    updateStatus(`Map '${name}' saved!`);
+}
+
+// ---------------- VIEW MAP LIST ----------------
+function loadMapsList() {
+    const stored = JSON.parse(localStorage.getItem("maps")) || [];
+    toolPanel.innerHTML = "<h3>Saved Maps</h3>";
+    stored.forEach((m,i)=>toolPanel.innerHTML+=`<button class='tool-btn' onclick='viewMap(${i})'>📌 ${m.name}</button><br>`);
+    toolPanel.appendChild(statusBox);
+}
+
+// ---------------- VIEW MAP ----------------
+function viewMap(i) {
+    const m = JSON.parse(localStorage.getItem("maps"))[i];
+    currentMapName = m.name;
+    nodes = m.nodes.map(n=>({...n}));
+    edges = m.edges.map(e=>({a:nodes.find(x=>x.name===e.a), b:nodes.find(x=>x.name===e.b), dist:e.dist}));
+
+    canvas.style.display="block"; draw();
+    pageTitle.textContent = `View Map - ${m.name}`;
+    toolPanel.innerHTML = `
+        <button class="tool-btn active-tool" onclick="setMode('addNode')">➕ Add Node</button>
+        <button class="tool-btn" onclick="setMode('renameNode')">✏ Rename</button>
+        <button class="tool-btn" onclick="setMode('deleteNode')">🗑 Delete</button>
+        <button class="tool-btn" onclick="setMode('addEdge')">🔗 Connect</button>
+        <button class="tool-btn" onclick="saveMap()">💾 Save</button>`;
+    toolPanel.appendChild(statusBox);
+}
+
+// ---------------- DELIVERY: MAP CHOICE ----------------
+function loadDeliveryMapsList() {
+    const stored = JSON.parse(localStorage.getItem("maps")) || [];
+    toolPanel.innerHTML = "<h3>Select Map for Delivery</h3>";
+    stored.forEach((m,i)=>toolPanel.innerHTML+=`<button class='tool-btn' onclick='loadDeliveryMap(${i})'>🚚 ${m.name}</button><br>`);
+    toolPanel.appendChild(statusBox);
+}
+
+// ---------------- DELIVERY: RUN ON MAP ----------------
+function loadDeliveryMap(i) {
+    const m = JSON.parse(localStorage.getItem("maps"))[i];
+    currentMapName = m.name;
+    nodes = m.nodes.map(n=>({...n}));
+    edges = m.edges.map(e=>({a:nodes.find(x=>x.name===e.a), b:nodes.find(x=>x.name===e.b), dist:e.dist}));
+
+    canvas.style.display="block"; draw();
+    pageTitle.textContent=`Add Delivery - ${m.name}`;
+
+    const opts = m.nodes.map(n=>`<option>${n.name}</option>`).join("");
+    toolPanel.innerHTML = `
+        <label><b>Start:</b></label><select id="ss" class="tool-btn">${opts}</select>
+        <label><b>End:</b></label><select id="es" class="tool-btn">${opts}</select>
+        <button class="tool-btn" onclick="findShortest()">Find Path</button>
+        <button class="tool-btn" onclick="loadDeliveryMapsList()">🔁 Back</button>`;
+    toolPanel.appendChild(statusBox);
+    updateStatus("Choose start & end");
+}
+
+// ----------- DIJKSTRA SHORTEST PATH -----------
+function dijkstra(map,start,end) {
+    const ns = map.nodes.map(n=>n.name);
+    const adj={}; ns.forEach(n=>adj[n]=[]);
+    map.edges.forEach(e=>{
+        let w=parseFloat(e.dist)||1;
+        adj[e.a].push({node:e.b,w});
+        adj[e.b].push({node:e.a,w});
+    });
+
+    const dist={},prev={},vis=new Set();
+    ns.forEach(n=>dist[n]=Infinity);
+    dist[start]=0;
+
+    while(vis.size<ns.length){
+        let cur=null;
+        ns.forEach(n=>{if(!vis.has(n)&&(cur===null||dist[n]<dist[cur]))cur=n;});
+        if(cur===end)break;
+        vis.add(cur);
+        adj[cur].forEach(ne=>{
+            let nd=dist[cur]+ne.w;
+            if(nd<dist[ne.node]){dist[ne.node]=nd;prev[ne.node]=cur;}
+        });
+    }
+
+    if(start!==end&&!prev[end])return null;
+    let path=[end];
+    while(path[0]!==start) path.unshift(prev[path[0]]);
+    return {path, distance:dist[end]};
+}
+
+// ----------- HIGHLIGHT PATH -----------
+function highlightPath(path) {
+    draw();
+    for(let i=0;i<path.length-1;i++){
+        let a=nodes.find(n=>n.name===path[i]);
+        let b=nodes.find(n=>n.name===path[i+1]);
+        ctx.beginPath();
+        ctx.moveTo(a.x,a.y);
+        ctx.lineTo(b.x,b.y);
+        ctx.strokeStyle="#FFD700";
+        ctx.lineWidth=4;
+        ctx.stroke();
+        ctx.lineWidth=1;
+    }
+    path.forEach(nm=>{
+        const n=nodes.find(x=>x.name===nm);
+        ctx.beginPath();
+        ctx.arc(n.x,n.y,24,0,Math.PI*2);
+        ctx.fillStyle="#FF4500";
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle="#fff";
+        ctx.fillText(n.name,n.x-5,n.y+5);
+    });
+}
+
+// ----------- RUN DIJKSTRA ON CLICK -----------
+function findShortest() {
+    const stored = JSON.parse(localStorage.getItem("maps"));
+    const map = stored.find(m=>m.name===currentMapName);
+
+    const s = document.getElementById("ss").value;
+    const e = document.getElementById("es").value;
+    if(s===e) return updateStatus("Start cannot equal End!");
+
+    const res = dijkstra(map,s,e);
+    if(!res) return updateStatus("No route found!");
+
+    highlightPath(res.path);
+    updateStatus(`Path: ${res.path.join(" ➜ ")} | Distance: ${res.distance}`);
+
+    // Store the latest path on Django server
+    fetch("/store-latest-path/", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ path: res.path })
+    })
+    .then(r => r.json())
+    .then(data => updateStatus(`Path saved on server ✔`))
+    .catch(err => updateStatus("Failed to save path: " + err));
+}
+
+// ----------- WEBCAM HANDLING -----------
+function refreshCamera() {
+    const video = document.getElementById("botCam");
+    if (!video) {
+        updateStatus("No video element found");
+        return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        updateStatus("Camera API not supported in this browser");
+        return;
+    }
+
+    // Stop old stream if exists
+    if (currentStream) {
+        currentStream.getTracks().forEach(t => t.stop());
+        currentStream = null;
+    }
+
+    navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+    .then(stream => {
+        currentStream = stream;
+        video.srcObject = stream;
+        updateStatus("Webcam streaming... 📷");
+    })
+    .catch(err => {
+        console.error(err);
+        updateStatus("Camera access blocked or error ❌");
+    });
+}
+
+// ---------------- MENU SWITCH ----------------
+navButtons.forEach(btn=>btn.addEventListener("click",()=>{
+    navButtons.forEach(b=>b.classList.remove("active"));
+    btn.classList.add("active");
+
+    const sec=btn.dataset.section;
+    if(sec==="create-map"){
+        canvas.style.display="block";
+        currentMapName=null;
+        nodes=[]; edges=[]; currentMode="addNode"; selectedNode=null;
+        draw();
+        toolPanel.innerHTML=`
+            <button class="tool-btn active-tool" onclick="setMode('addNode')">➕ Add</button>
+            <button class="tool-btn" onclick="setMode('renameNode')">✏ Rename</button>
+            <button class="tool-btn" onclick="setMode('deleteNode')">🗑 Delete</button>
+            <button class="tool-btn" onclick="setMode('addEdge')">🔗 Connect</button>
+            <button class="tool-btn" onclick="saveMap()">💾 Save</button>`;
+        toolPanel.appendChild(statusBox);
+        updateStatus("Add Node mode");
+    }
+    else if(sec==="view-map"){
+        canvas.style.display="none";
+        loadMapsList();
+        updateStatus("Select map to edit");
+    }
+    else if(sec==="add-delivery"){
+        canvas.style.display="none";
+        loadDeliveryMapsList();
+        updateStatus("Select map for delivery");
+    }
+    else if (sec === "bot-status") {
+        pageTitle.textContent = "Bot Status";
+        canvas.style.display = "none";
+        toolPanel.style.display = "flex";
+
+        toolPanel.innerHTML = `
+            <h3>Live Camera Feed</h3>
+            <video id="botCam"
+                   width="600"
+                   height="400"
+                   autoplay
+                   playsinline
+                   style="border-radius:10px; margin-top:10px; border: 2px solid #1f2937; background:#000;">
+            </video>
+            <button class="tool-btn" onclick="refreshCamera()">🔁 Restart Camera</button>
+        `;
+        toolPanel.appendChild(statusBox);
+
+        refreshCamera();
+    }
+    else{
+        canvas.style.display="none";
+        toolPanel.style.display="none";
+        updateStatus("Coming soon...");
+    }
+}));
+
+// Load bot-control page in background (hidden iframe)
+const iframe = document.createElement("iframe");
+iframe.style.display = "none";
+iframe.src = "/bot-control/";
+document.body.appendChild(iframe);
+
+updateStatus("Add Node mode");
+draw();
+</script>
+
+</body>
+</html>

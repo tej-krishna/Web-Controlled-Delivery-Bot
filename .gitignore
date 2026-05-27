@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Environments
+botenv/
+venv/
+env/
+.env
+
+# Database
+db.sqlite3
+
+# Large YOLO Weights
+RobotBrain/yolov3.weights
+
+# OS generated files
+.DS_Store
+Thumbs.db
